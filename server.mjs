@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listMemory, addMemory, removeMemory, memoryStats } from "./memory-store.mjs";
 import { createSiriApi, loadSiriToken } from "./siri-api.mjs";
@@ -35,6 +35,9 @@ const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
 const BRIDGE_DIR = process.env.DSH_REMOTE_DIR || path.join(os.homedir(), ".dsh-remote");
 const GATE_COOKIE = "krox_gate";
 const GATE_MAX_AGE = 180 * 24 * 3600; // seconds
+const GATE_NOTIFY_DAYS = 7;
+const FEISHU_USER_ID = "ou_a149977f7b3615d2af670f902c66bcfe";
+const LARK_CLI = process.env.LARK_CLI || "C:\\Users\\Krox\\AppData\\Roaming\\npm\\lark-cli.cmd";
 const DSH_COOKIE_DAYS = 30;
 const UPSTREAM_TTL_MS = 30_000;
 
@@ -677,11 +680,69 @@ function gateOk(req) {
   }
 }
 
+function saveRuntimeConfig() {
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+}
+
 function passcodeMatches(candidate) {
   if (typeof candidate !== "string" || candidate.length < 4 || candidate.length > 200) return false;
-  const derived = crypto.scryptSync(candidate, passSalt, 64);
-  return crypto.timingSafeEqual(derived, passHash);
+  const variants = new Set([
+    candidate,
+    candidate.trim(),
+    candidate.trim().toUpperCase(),
+    candidate.replace(/[\s-]/g, ""),
+    candidate.replace(/[\s-]/g, "").toUpperCase(),
+  ]);
+  for (const value of variants) {
+    if (value.length < 4 || value.length > 200) continue;
+    const derived = crypto.scryptSync(value, passSalt, 64);
+    if (crypto.timingSafeEqual(derived, passHash)) return true;
+  }
+  const normalizedHash = config.passHashNormalized;
+  if (typeof normalizedHash === "string" && /^[0-9a-f]{128}$/i.test(normalizedHash)) {
+    const normalized = candidate.replace(/[\s-]/g, "").toUpperCase();
+    const derived = crypto.scryptSync(normalized, passSalt, 64);
+    if (crypto.timingSafeEqual(derived, Buffer.from(normalizedHash, "hex"))) return true;
+  }
+  return false;
 }
+
+function notifyFeishu(text) {
+  execFile(
+    "cmd.exe",
+    ["/d", "/c", LARK_CLI, "im", "+messages-send", "--as", "bot", "--user-id", FEISHU_USER_ID, "--text", text],
+    { timeout: 30000, windowsHide: true },
+    (error, stdout, stderr) => {
+      if (error) {
+        log("gate 到期提醒发送失败: " + String(error.message || error));
+        return;
+      }
+      log("gate 到期提醒已通过飞书发送");
+    },
+  );
+}
+
+function maybeNotifyGateExpiry() {
+  const issuedAt = Number(config.gateSessionAt ?? 0);
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0) return;
+  const expiresAt = issuedAt + GATE_MAX_AGE * 1000;
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0 || remaining > GATE_NOTIFY_DAYS * 86400000) return;
+  if (Number(config.gateNotifyAt ?? 0) === issuedAt) return;
+  config.gateNotifyAt = issuedAt;
+  saveRuntimeConfig();
+  const date = new Date(expiresAt).toLocaleDateString("zh-CN");
+  notifyFeishu(
+    `DSH 手机网关口令将在 ${date} 过期，届时前端会要求重新登录。请提前打开 https://bot.chatkrox.top 重新登录，或让我重置。`,
+  );
+}
+
+if (!Number.isFinite(Number(config.gateSessionAt)) || Number(config.gateSessionAt) <= 0) {
+  config.gateSessionAt = Date.now();
+  saveRuntimeConfig();
+}
+setTimeout(maybeNotifyGateExpiry, 10_000).unref();
+setInterval(maybeNotifyGateExpiry, 6 * 3600_000).unref();
 
 const failures = new Map();
 
@@ -813,6 +874,9 @@ async function handleLogin(req, res) {
     return;
   }
   failures.delete(ip);
+  config.gateSessionAt = Date.now();
+  config.gateNotifyAt = 0;
+  saveRuntimeConfig();
   log("gate: 登录成功 ip=" + ip);
   res.writeHead(302, {
     location: next,
