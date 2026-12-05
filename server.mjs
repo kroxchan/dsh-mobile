@@ -34,7 +34,7 @@ const LISTEN_PORT = config.listenPort ?? 19000;
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
 const BRIDGE_DIR = process.env.DSH_REMOTE_DIR || path.join(os.homedir(), ".dsh-remote");
 const GATE_COOKIE = "krox_gate";
-const GATE_MAX_AGE = 30 * 24 * 3600; // seconds
+const GATE_MAX_AGE = 180 * 24 * 3600; // seconds
 const DSH_COOKIE_DAYS = 30;
 const UPSTREAM_TTL_MS = 30_000;
 
@@ -644,7 +644,7 @@ function signGate(body) {
 }
 
 function makeGateCookie() {
-  const body = Buffer.from(JSON.stringify({ exp: Date.now() + 30 * 86400000 }), "utf8").toString("base64url");
+  const body = Buffer.from(JSON.stringify({ exp: Date.now() + 180 * 86400000 }), "utf8").toString("base64url");
   return `${body}.${signGate(body)}`;
 }
 
