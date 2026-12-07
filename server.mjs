@@ -44,7 +44,7 @@ const UPSTREAM_TTL_MS = 30_000;
 /* 手机端 IM 原型（纯静态，放在 prototype/，走同一道口令门） */
 const PROTO_PREFIX = "/__proto/";
 const PROTO_DIR = path.join(DIR, "prototype");
-const PROTO_VERSION = "20261207a";
+const PROTO_VERSION = "20261207b";
 const GUARD_PATH = path.join(DIR, "gateway-guard.js");
 const PROTO_MIME = {
   ".html": "text/html; charset=utf-8",
@@ -1508,6 +1508,59 @@ function listOf(value) {
   return [];
 }
 
+/* ---------- DSH Agent 会话索引兜底 ----------
+ * bot/state.json 的 agents[].sessions 是"整份覆盖写"的：归档、双写、旧快照回滚都会让它少条目
+ * （2026-12-07 那次只剩 3 条）。一旦少了，前端那一行 DSH Agent 就落到别的会话上，看起来像
+ * 聊天记录全没了。所以列表以磁盘上的会话目录为准做并集，并按会话目录 mtime 排序，最新在最后
+ * —— 前端没有选中会话时取 sessions 最后一条，正好落在最新那条。
+ */
+let sessionFolderCache = { at: 0, map: new Map() };
+function sessionFolders() {
+  if (Date.now() - sessionFolderCache.at < 15000) return sessionFolderCache.map;
+  const map = new Map();
+  try {
+    const root = path.join(DSH_HOME, "sessions");
+    for (const dir of fs.readdirSync(root)) {
+      if (!dir.includes("bot-workspace")) continue;
+      const base = path.join(root, dir);
+      for (const name of fs.readdirSync(base)) {
+        if (!name.startsWith("session-")) continue;
+        try {
+          map.set(name, fs.statSync(path.join(base, name)).mtimeMs);
+        } catch {}
+      }
+    }
+  } catch {}
+  sessionFolderCache = { at: Date.now(), map };
+  return map;
+}
+function ownedSessionIds(value) {
+  const owned = new Set();
+  for (const bot of listOf(value.bots)) {
+    if (bot.id) owned.add(bot.id);
+    if (bot.sessionId) owned.add(bot.sessionId);
+    for (const part of listOf(bot.parts)) owned.add(part);
+    for (const segment of listOf(bot.segments)) owned.add(segment?.sessionId ?? segment);
+  }
+  for (const room of listOf(value.rooms)) {
+    if (room.id) owned.add(room.id);
+    if (room.sessionId) owned.add(room.sessionId);
+    for (const part of listOf(room.parts)) owned.add(part?.sessionId ?? part);
+    for (const part of listOf(room.ownParts)) owned.add(part);
+    for (const id of Object.values(room.sessions ?? {})) owned.add(id);
+    for (const list of Object.values(room.segments ?? {})) {
+      for (const segment of listOf(list)) owned.add(segment?.sessionId ?? segment);
+    }
+  }
+  return owned;
+}
+function mergeAgentSessions(agent, owned) {
+  const folders = sessionFolders();
+  const ids = new Set((Array.isArray(agent.sessions) ? agent.sessions : []).filter(Boolean));
+  for (const id of folders.keys()) if (!owned.has(id)) ids.add(id);
+  return [...ids].sort((a, b) => (folders.get(a) ?? 0) - (folders.get(b) ?? 0));
+}
+
 /** 多个 zstd 帧拼成的会话日志：解压一次并缓存解析后的事件，轮询时不再重复 split/JSON.parse。 */
 const sessionDataCache = new Map();
 
@@ -1900,7 +1953,8 @@ async function serveIm(req, res, url) {
         agents: listOf(value.agents).map((agent) => ({
           id: agent.id,
           name: agent.name ?? "DSH Agent",
-          sessions: Array.isArray(agent.sessions) ? agent.sessions : [],
+          sessions: mergeAgentSessions(agent, ownedSessionIds(value)),
+          ownSessions: Array.isArray(agent.sessions) ? agent.sessions : [],
         })),
         work: value.work ?? {},
         activity: value.activity ?? {},
@@ -2240,11 +2294,12 @@ async function serveIm(req, res, url) {
       // 手机端和桌面端才会把这条会话当成「DSH Agent 的会话」，否则前端只能造
       // 一个「新会话」占位，切过去看起来就不像 DSH Agent 了。
       let sessionId;
+      let agentId = null;
       let createError = null;
       if (body.cwd === undefined) {
         try {
           const state = await botApi("state", { locale: "zh-CN" });
-          const agentId = listOf(state.value?.agents)[0]?.id;
+          agentId = listOf(state.value?.agents)[0]?.id ?? null;
           if (agentId !== undefined && agentId !== null) {
             const created = await botApi("agent-session", { agentId });
             sessionId = created.value?.sessionId;
@@ -2262,6 +2317,14 @@ async function serveIm(req, res, url) {
         if (sessionId === undefined) {
           jsonResponse(res, 400, { ok: false, error: created.result?.error ?? createError ?? { message: "创建会话失败" } });
           return;
+        }
+        // 兜底建出来的会话必须先挂回 DSH Agent，否则它只存在于磁盘上：前端列表里看不到，
+        // 用户发完消息只能从通讯录/其它入口摸回去（2026-12-07 就发生过这种孤儿会话）。
+        if (agentId !== null && agentId !== undefined) {
+          const adopted = await botApi("agent-adopt", { agentId, sessionId });
+          if (!adopted.ok) {
+            log(`im agent-adopt failed for ${sessionId}: ${JSON.stringify(adopted.error ?? {})}`);
+          }
         }
       }
       const now = new Date();

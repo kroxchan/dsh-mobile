@@ -433,6 +433,18 @@
         agent: true
       };
     });
+    // 老账号的 kpao-hidden 里可能已经躺着 DSH Agent 的会话 id（历史遗留），清一次，
+    // 否则那一行永远显示不出来。
+    if (Array.isArray(state.hidden) && state.hidden.length > 0) {
+      const agentSessionIds = new Set(agentBots.flatMap((agent) => agent._sessions ?? []));
+      const kept = state.hidden.filter((id) => !agentSessionIds.has(id));
+      if (kept.length !== state.hidden.length) {
+        state.hidden = kept;
+        try {
+          saveHidden();
+        } catch {}
+      }
+    }
     state.bots = [
       ...(snapshot.bots ?? []).map((bot) => mapLiveBot(bot, workBots, activity)),
       ...agentBots
@@ -465,7 +477,9 @@
           lastAt: Number(state.lastAt[bot.id]) || 0
         };
       })
-    ].filter((conv) => !state.hidden.includes(conv.id));
+    // DSH Agent 是唯一入口行，不能被"清除对话"藏掉：一旦它的会话 id 进了 hidden，
+    // 而 agentSessionId 又被清空回落到同一条会话，主页就再也看不到这个 Agent（2026-12-07 就是这么丢的）。
+    ].filter((conv) => conv.agentSession === true || !state.hidden.includes(conv.id));
     const pinnedPrevious = previousConvs.filter(
       (conv) => !conv.agentSession && isPinned(conv) && !state.convs.some((next) => next.id === conv.id)
     );
@@ -4093,6 +4107,12 @@
   }
 
   function hideConversation(id) {
+    // Agent 入口不参与"清除对话"：藏掉它等于把整个 DSH Agent 从主页抹掉。
+    if (state.convs.some((conv) => conv.id === id && conv.agentSession)) {
+      closeSheet();
+      showToast("DSH Agent 入口不能清除，去历史会话里切换");
+      return;
+    }
     if (!state.hidden.includes(id)) state.hidden.push(id);
     saveHidden();
     if (state.agentSessionId === id) {
