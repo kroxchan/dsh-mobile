@@ -611,7 +611,7 @@
       if (data.convId) location.hash = "#/chat/" + encodeURIComponent(data.convId);
       resumeLive();
     });
-    navigator.serviceWorker.register("/__proto/sw.js?v=20261122t", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
+    navigator.serviceWorker.register("/__proto/sw.js?v=20261122u", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
   }
 
   function updateNotifyUI() {
@@ -1115,7 +1115,7 @@
         ${diff ? `<pre class="card-diff">${esc(diff)}</pre>` : ""}
         <div class="interaction-actions">
           <button class="btn" data-approve-answer="rejected" data-event="${esc(item.eventId)}">拒绝</button>
-          <button class="btn primary" data-approve-answer="allowed-once" data-event="${esc(item.eventId)}">允许一次</button>
+          <button class="btn primary" data-approve-answer="allowed-once" data-event="${esc(item.eventId)}">批准</button>
         </div>
       </div>`);
     }
