@@ -1,5 +1,9 @@
-﻿# local secrets / runtime
+# local secrets / runtime
 config.json
+siri-token.txt
+# 快捷指令里带着 token，只放在本机，不进仓库
+prototype/shortcuts/
+ios/*.shortcut
 gateway.log
 stdout.log
 stderr.log
@@ -8,6 +12,7 @@ tunnel.out.log
 gateway.pid
 state-cache.json
 server.mjs.bak-*
+prototype/*.bak-*
 
 # dev tooling / browser profiles / raw screenshots
 tools/.chrome*/

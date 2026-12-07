@@ -405,12 +405,14 @@
     ]);
     const agentBots = (snapshot.agents ?? []).map((agent) => {
       const sessions = Array.isArray(agent.sessions) ? agent.sessions : [];
-      // 手机端只保留一个 DSH Agent 行；优先跟着正在跑的 session 走，
-      // 这样从桌面/其他端口发起的任务也能在这里看到实时对话和执行状态。
+      // 手机端只保留一个 DSH Agent 行：用户选中的会话优先（新建/切换不会被别的会话抢走），
+      // 只有选中的会话不在 Agent 名下时才跟着正在跑的 session 走，这样从桌面/其他端口
+      // 发起的任务也能在这里看到实时对话和执行状态。
       const running = sessions.filter((id) => runningSessionIds.has(id));
-      const chosen = running.length > 0
-        ? running[running.length - 1]
-        : (sessions.includes(state.agentSessionId) ? state.agentSessionId : sessions[sessions.length - 1]);
+      // 用户显式选中的会话优先；只有它不在 Agent 名下时才退回到「正在跑的 / 最新的」，
+      // 否则后台有别的会话在跑时，新建会话会被抢走，看起来像没切过去。
+      const preferred = sessions.includes(state.agentSessionId) ? state.agentSessionId : null;
+      const chosen = preferred ?? (running.length > 0 ? running[running.length - 1] : sessions[sessions.length - 1]);
       if (chosen && chosen !== state.agentSessionId) {
         state.agentSessionId = chosen;
         try { localStorage.setItem("kpao-agent-session", chosen); } catch {}
@@ -4036,7 +4038,15 @@
       await liveLoadState();
     } catch {}
     let agentConv = state.convs.find((conv) => conv.agentSession === true && conv.id === id);
-    if (!agentConv) agentConv = state.convs.find((conv) => conv.agentSession === true);
+    if (!agentConv) {
+      // 同一行复用：把现有 Agent 行的 id 跟到目标会话。
+      // 否则 openChat(id) 找不到会话，会造出「新会话」占位行。
+      const existing = state.convs.find((conv) => conv.agentSession === true);
+      if (existing) {
+        existing.id = id;
+        agentConv = existing;
+      }
+    }
     if (!agentConv) {
       agentConv = {
         id,

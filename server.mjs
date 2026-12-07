@@ -44,7 +44,7 @@ const UPSTREAM_TTL_MS = 30_000;
 /* 手机端 IM 原型（纯静态，放在 prototype/，走同一道口令门） */
 const PROTO_PREFIX = "/__proto/";
 const PROTO_DIR = path.join(DIR, "prototype");
-const PROTO_VERSION = "20261122r";
+const PROTO_VERSION = "20261207a";
 const GUARD_PATH = path.join(DIR, "gateway-guard.js");
 const PROTO_MIME = {
   ".html": "text/html; charset=utf-8",
@@ -2236,16 +2236,41 @@ async function serveIm(req, res, url) {
     if (pathname === "/__im/sessions/new" && req.method === "POST") {
       const body = JSON.parse((await readBody(req)) || "{}");
       const workspace = path.resolve(path.join(DSH_HOME, "bot", "workspace"));
-      const created = await dshRpc("session/create", { request: { cwd: body.cwd ?? workspace } });
-      const sessionId = created.result?.value?.sessionId;
+      // 交给 DS Bot 的 DSH Agent 自己建会话：只有进了它的 agent.sessions，
+      // 手机端和桌面端才会把这条会话当成「DSH Agent 的会话」，否则前端只能造
+      // 一个「新会话」占位，切过去看起来就不像 DSH Agent 了。
+      let sessionId;
+      let createError = null;
+      if (body.cwd === undefined) {
+        try {
+          const state = await botApi("state", { locale: "zh-CN" });
+          const agentId = listOf(state.value?.agents)[0]?.id;
+          if (agentId !== undefined && agentId !== null) {
+            const created = await botApi("agent-session", { agentId });
+            sessionId = created.value?.sessionId;
+            if (!created.ok || sessionId === undefined) {
+              createError = created.error ?? { message: "agent-session 失败" };
+            }
+          }
+        } catch (error) {
+          createError = { message: String(error?.message ?? error) };
+        }
+      }
       if (sessionId === undefined) {
-        jsonResponse(res, 400, { ok: false, error: created.result?.error ?? { message: "创建会话失败" } });
-        return;
+        const created = await dshRpc("session/create", { request: { cwd: body.cwd ?? workspace } });
+        sessionId = created.result?.value?.sessionId;
+        if (sessionId === undefined) {
+          jsonResponse(res, 400, { ok: false, error: created.result?.error ?? createError ?? { message: "创建会话失败" } });
+          return;
+        }
       }
       const now = new Date();
       const fallback = `新会话 ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const title = String(body.title ?? "").trim() || fallback;
       await dshRpc("session/rename", { request: { sessionId, title } });
+      // 必须等缓存刷新完成再返回：前端拿到 id 后立刻拉 /__im/state（那里是 8 秒缓存），
+      // 读到的还是旧 agent.sessions，就会把选择退回旧会话，看起来又像「新会话」。
+      await refreshBotStateNow();
       jsonResponse(res, 200, { ok: true, id: sessionId, title });
       return;
     }
