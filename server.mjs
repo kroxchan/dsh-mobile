@@ -285,6 +285,7 @@ function handleRemoteEventValue(value) {
         toolName: typeof request.toolName === "string" ? request.toolName : "",
         callId: typeof request.callId === "string" ? request.callId : "",
         reason: typeof request.reason === "string" ? request.reason : "",
+        request: request && typeof request === "object" ? request : {},
         at: Date.now(),
       });
       log(`审批请求 ${sessionId} ${request.toolName ?? ""} ${eventId}`);
@@ -1099,6 +1100,7 @@ function dshSessionMessages(sessionId, maxBytes = 768 * 1024) {
   if (data === null) return [];
   const items = [];
   const tools = new Map();
+  const approvalItems = new Map();
   const prettyArgs = (value) => {
     let out = "";
     try {
@@ -1256,6 +1258,38 @@ function dshSessionMessages(sessionId, maxBytes = 768 * 1024) {
             seq: event.seq,
           });
         });
+      }
+    } else if (event.type === "approval/asked") {
+      const value = event.data ?? {};
+      const request = value.request && typeof value.request === "object" ? value.request : {};
+      const card = request.card && typeof request.card === "object" ? request.card : request.details && typeof request.details === "object" ? request.details : {};
+      const approvalId = String(value.id ?? request.id ?? "");
+      if (approvalId !== "") {
+        const item = {
+          id: "s" + event.seq + "-approval",
+          kind: "approval",
+          type: "approval",
+          approval: {
+            eventId: approvalId,
+            id: approvalId,
+            level: "工具",
+            title: String(card.title ?? request.title ?? request.skillName ?? value.toolName ?? "需要批准"),
+            desc: String(card.description ?? request.description ?? value.reason ?? request.reason ?? ""),
+            diff: String(card.diff ?? request.diff ?? ""),
+            state: "pending",
+          },
+          time: event.time ?? null,
+          seq: event.seq,
+        };
+        items.push(item);
+        approvalItems.set(approvalId, item);
+      }
+    } else if (event.type === "approval/decided") {
+      const value = event.data ?? {};
+      const approvalId = String(value.id ?? "");
+      const item = approvalItems.get(approvalId);
+      if (item !== undefined) {
+        item.approval.state = value.outcome === "allowed" || value.outcome === "approved" ? "approved" : "rejected";
       }
     } else if (event.type === "deliverables/presented") {
       items.push(...deliverableItems(event));
@@ -2038,12 +2072,13 @@ async function serveIm(req, res, url) {
       const id = String(url.searchParams.get("id") ?? "");
       const approvals = [...pendingApprovals.values()]
         .filter((item) => id === "" || item.sessionId === id)
-        .map(({ eventId, sessionId, toolName, callId, reason, at }) => ({
+        .map(({ eventId, sessionId, toolName, callId, reason, request, at }) => ({
           eventId,
           sessionId,
           toolName,
           callId,
           reason,
+          request,
           at,
         }));
       const secrets = [];

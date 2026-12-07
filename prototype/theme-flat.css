@@ -466,6 +466,19 @@ body {
   font-size: 13px;
   color: var(--text-2);
 }
+.card-diff {
+  margin: 8px 0 0;
+  padding: 8px;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .progress {
   background: var(--surface-2);
   border-radius: 2px;

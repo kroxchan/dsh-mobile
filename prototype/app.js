@@ -611,7 +611,7 @@
       if (data.convId) location.hash = "#/chat/" + encodeURIComponent(data.convId);
       resumeLive();
     });
-    navigator.serviceWorker.register("/__proto/sw.js?v=20261122r", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
+    navigator.serviceWorker.register("/__proto/sw.js?v=20261122t", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
   }
 
   function updateNotifyUI() {
@@ -1104,10 +1104,15 @@
     dock.hidden = false;
     const parts = [];
     for (const item of approvals) {
+      const request = item.request && typeof item.request === "object" ? item.request : {};
+      const title = request.title || request.skillName || item.toolName || "工具";
+      const description = request.description || request.desc || item.reason || "";
+      const diff = request.diff || request.patch || "";
       parts.push(`<div class="interaction-card">
-        <div class="interaction-head"><svg class="ic"><use href="#i-shield"/></svg><b>需要你批准工具</b></div>
-        <div class="interaction-line">${esc(item.toolName || "工具")}</div>
-        ${item.reason ? `<div class="interaction-reason">${esc(item.reason)}</div>` : ""}
+        <div class="interaction-head"><svg class="ic"><use href="#i-shield"/></svg><b>需要你批准</b></div>
+        <div class="interaction-line">${esc(title)}</div>
+        ${description ? `<div class="interaction-reason">${esc(description)}</div>` : ""}
+        ${diff ? `<pre class="card-diff">${esc(diff)}</pre>` : ""}
         <div class="interaction-actions">
           <button class="btn" data-approve-answer="rejected" data-event="${esc(item.eventId)}">拒绝</button>
           <button class="btn primary" data-approve-answer="allowed-once" data-event="${esc(item.eventId)}">允许一次</button>
@@ -2416,6 +2421,8 @@
       body.push(taskCardHTML(msg.task));
     } else if (msg.type === "approval") {
       body.push(approvalCardHTML(msg));
+    } else if (msg.card || msg.title || msg.type === "skill-update") {
+      body.push(genericCardHTML(msg));
     } else if (msg.type === "file") {
       const file = msg.file ?? { name: "文件", meta: "", path: "" };
       const previewable = !!file.path;
@@ -2497,27 +2504,42 @@
     </div>`;
   }
 
+  function genericCardHTML(msg) {
+    const card = msg.card && typeof msg.card === "object" ? msg.card : msg;
+    const title = String(card.title ?? card.name ?? "卡片");
+    const desc = String(card.description ?? card.desc ?? card.text ?? "");
+    const detail = String(card.detail ?? card.diff ?? "");
+    return `<div class="rc card-generic">
+      <div class="rc-title">${esc(title)}</div>
+      ${desc ? `<div class="rc-desc">${esc(desc)}</div>` : ""}
+      ${detail ? `<pre class="card-diff">${esc(detail)}</pre>` : ""}
+    </div>`;
+  }
+
   function approvalCardHTML(msg) {
-    const a = msg.approval;
+    const a = msg.approval ?? {};
+    const state = a.state ?? "pending";
+    const eventId = a.eventId ?? a.id ?? "";
     const head = `<div class="rc-head">
-        <span class="lvl">${esc(a.level)} 审批</span>
-        <span class="state ${a.state === "pending" ? "wait" : "done"}">${
-          a.state === "pending" ? "待你批准" : a.state === "approved" ? "已批准" : "已驳回"
+        <span class="lvl">${esc(a.level || "工具")} 审批</span>
+        <span class="state ${state === "pending" ? "wait" : "done"}">${
+          state === "pending" ? "待你批准" : state === "approved" ? "已批准" : "已驳回"
         }</span>
       </div>
-      <div class="rc-title">${esc(a.title)}</div>
-      <div class="rc-desc">${esc(a.desc)}</div>`;
+      <div class="rc-title">${esc(a.title || a.toolName || "需要批准")}</div>
+      ${a.desc ? `<div class="rc-desc">${esc(a.desc)}</div>` : ""}
+      ${a.diff ? `<pre class="card-diff">${esc(a.diff)}</pre>` : ""}`;
 
     let actions = "";
-    if (a.state === "pending") {
+    if (state === "pending") {
       actions = `<div class="rc-actions">
-          <button class="btn danger" data-approve="${msg.id}" data-answer="reject">驳回</button>
-          <button class="btn primary" data-approve="${msg.id}" data-answer="approve">批准</button>
+          <button class="btn danger" data-approve-event="${esc(eventId)}" data-answer="rejected">拒绝</button>
+          <button class="btn primary" data-approve-event="${esc(eventId)}" data-answer="allowed-once">批准</button>
         </div>`;
-    } else if (a.state === "approved") {
-      actions = `<div class="approved-note"><svg class="ic"><use href="#i-check"/></svg>已批准 · 发布前仍需过事实核查</div>`;
+    } else if (state === "approved") {
+      actions = `<div class="approved-note"><svg class="ic"><use href="#i-check"/></svg>已批准</div>`;
     } else {
-      actions = `<div class="approved-note" style="color:var(--danger)"><svg class="ic"><use href="#i-close"/></svg>已驳回 · 请 Chief 重新提交</div>`;
+      actions = `<div class="approved-note" style="color:var(--danger)"><svg class="ic"><use href="#i-close"/></svg>已拒绝</div>`;
     }
 
     return `<div class="rc approval">${head}${actions}</div>`;
@@ -3340,6 +3362,17 @@
       const clearConfirm = event.target.closest("[data-clear-confirm]");
       if (clearConfirm) {
         hideConversation(clearConfirm.dataset.clearConfirm);
+        return;
+      }
+
+      const approveEvent = event.target.closest("[data-approve-event]");
+      if (approveEvent) {
+        const eventId = approveEvent.dataset.approveEvent;
+        if (eventId) {
+          void answerApprovalDock(eventId, approveEvent.dataset.answer);
+        } else {
+          showToast("审批已失效，请刷新");
+        }
         return;
       }
 
