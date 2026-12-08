@@ -611,7 +611,7 @@
       if (data.convId) location.hash = "#/chat/" + encodeURIComponent(data.convId);
       resumeLive();
     });
-    navigator.serviceWorker.register("/__proto/sw.js?v=20261122u", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
+    navigator.serviceWorker.register("/__proto/sw.js?v=20261122v", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
   }
 
   function updateNotifyUI() {
@@ -1371,6 +1371,8 @@
       rawTime: item.time ?? 0,
       image: item.image ?? null,
       path: item.path ?? null,
+      approval: item.approval ?? null,
+      card: item.card ?? null,
       file:
         item.kind === "file"
           ? {
@@ -1382,7 +1384,9 @@
       type:
         item.kind === "event"
           ? "system"
-          : item.type === "image" || item.kind === "image"
+          : item.type === "approval" || item.kind === "approval"
+            ? "approval"
+            : item.type === "image" || item.kind === "image"
             ? "image"
             : item.kind === "file"
               ? "file"
@@ -2315,19 +2319,36 @@
     return botAvatar(bot(msg.sender));
   }
 
+  function normalizeImagePath(value) {
+    let out = String(value ?? "").trim();
+    if (out.startsWith("file://")) {
+      try { out = decodeURIComponent(new URL(out).pathname); } catch { out = out.slice(7); }
+    }
+    out = out.replace(/\\/g, "/");
+    out = out.replace(/^\/+(?=[A-Za-z]:\/)/, "");
+    out = out.replace(/^\.?\//, "");
+    out = out.replace(/^workspace\//, "");
+    return out.replace(/[),.;!?]+$/g, "");
+  }
+
   function imagePathFromText(text) {
-    const match = String(text ?? "").match(/【图片】\s*(uploads\/[^\s`]+)/u);
-    return match ? match[1] : null;
+    const source = String(text ?? "");
+    const marked = source.match(/【图片】\s*([^\s`]+)/u);
+    if (marked) return normalizeImagePath(marked[1].replace(/^[("'<]+|[)"'>]+$/g, ""));
+    const markdown = source.match(/!\[[^\]]*\]\(([^)\s]+)\)/u);
+    if (markdown) return normalizeImagePath(markdown[1]);
+    return null;
   }
 
   function imageBubbleHTML(path) {
-    const src = "/__im/files?path=" + encodeURIComponent(path);
+    const src = imageSource(path);
     return `<div class="msg-img-wrap" data-image="${esc(path)}" role="button" tabindex="0" aria-label="查看大图"><img class="msg-img" src="${src}" alt="图片" loading="lazy"></div>`;
   }
 
   function imageSource(path) {
-    if (/^https?:\/\//i.test(path) || path.startsWith("/__im/files")) return path;
-    return "/__im/files?path=" + encodeURIComponent(path);
+    const value = String(path ?? "");
+    if (/^https?:\/\//i.test(value) || value.startsWith("/__im/files")) return value;
+    return "/__im/files?path=" + encodeURIComponent(normalizeImagePath(value));
   }
 
   function openImageViewer(path) {
@@ -2398,11 +2419,18 @@
     }
 
     const imagePath =
-      msg.type === "image" ? msg.path : msg.type === "text" ? msg.image ?? null : null;
+      msg.type === "image"
+        ? msg.path
+        : msg.type === "text"
+          ? msg.image ?? imagePathFromText(msg.text)
+          : null;
     if (imagePath) {
       const caption =
         msg.type === "text"
-          ? String(msg.text).replace(/【图片】\s*uploads\/[^\s`]+/u, "").trim()
+          ? String(msg.text)
+              .replace(/【图片】\s*[^\s`]+/u, "")
+              .replace(/!\[[^\]]*\]\([^)\s]+\)/u, "")
+              .trim()
           : "";
       if (caption !== "") body.push(`<div class="bubble">${renderMarkdown(caption)}</div>`);
       body.push(imageBubbleHTML(imagePath));

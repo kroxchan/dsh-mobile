@@ -924,14 +924,24 @@ function parseTaskBoard() {
 
 /** 只给真实存在的上传图片渲染成图片，避免把引用的假路径显示成破图。 */
 function existingImagePath(text) {
-  const match = String(text ?? "").match(/【图片】\s*(uploads\/[^\s`]+)/u);
-  if (!match) return null;
+  const source = String(text ?? "");
+  const marked = source.match(/【图片】\s*([^\s`]+)/u);
+  const markdown = source.match(/!\[[^\]]*\]\(([^)\s]+)\)/u);
+  const raw = marked?.[1] ?? markdown?.[1];
+  if (!raw) return null;
+  let relative = raw.replace(/^[("'<]+|[)"'>]+$/g, "").replace(/\\/g, "/");
+  if (relative.startsWith("file://")) {
+    try { relative = decodeURIComponent(new URL(relative).pathname); } catch { relative = relative.slice(7); }
+  }
+  relative = relative.replace(/^\/+(?=[A-Za-z]:\/)/, "").replace(/^\.?\//, "").replace(/^workspace\//, "");
   const workspace = path.resolve(path.join(DSH_HOME, "bot", "workspace"));
   const uploads = path.resolve(path.join(workspace, "uploads"));
-  const file = path.resolve(workspace, match[1]);
-  if (!file.startsWith(uploads + path.sep)) return null;
+  const file = path.isAbsolute(relative) ? path.resolve(relative) : path.resolve(workspace, relative);
+  const inUploads = file.startsWith(uploads + path.sep);
+  const inWorkspace = file.startsWith(workspace + path.sep);
+  if (!inUploads && !inWorkspace) return null;
   try {
-    return fs.statSync(file).isFile() ? match[1] : null;
+    return fs.statSync(file).isFile() ? relative : null;
   } catch {
     return null;
   }
