@@ -611,7 +611,7 @@
       if (data.convId) location.hash = "#/chat/" + encodeURIComponent(data.convId);
       resumeLive();
     });
-    navigator.serviceWorker.register("/__proto/sw.js?v=20261122v", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
+    navigator.serviceWorker.register("/__proto/sw.js?v=20261122w", { scope: "/__proto/" }).then((registration) => registration.update()).catch(() => {});
   }
 
   function updateNotifyUI() {
@@ -1394,7 +1394,9 @@
               ? "thinking"
               : item.kind === "tool"
                 ? "tool"
-                : "text",
+                : item.kind === "card"
+                  ? "card"
+                  : "text",
       text: item.text ?? "",
       tool:
         item.kind === "tool"

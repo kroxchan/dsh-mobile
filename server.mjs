@@ -1142,6 +1142,34 @@ function dshSessionMessages(sessionId, maxBytes = 768 * 1024) {
       const value = event.data ?? {};
       const source = value.source ?? {};
       if (source.kind === "time-context") continue;
+      if (source.kind === "agent-instructions") {
+        const changes = Array.isArray(source.changes) ? source.changes : [];
+        if (changes.length === 0) continue;
+        const content = Array.isArray(value.content) ? value.content : [];
+        const body = content
+          .filter((block) => block && block.type === "text" && typeof block.text === "string")
+          .map((block) => block.text)
+          .join("\n")
+          .trim();
+        const paths = [...new Set(changes.map((change) => String(change?.path ?? "")).filter(Boolean))];
+        const labels = { set: "已新增", replace: "已更新", remove: "已移除" };
+        const description = changes
+          .map((change) => `${change?.path ?? "AGENTS.md"} ${labels[change?.action] ?? "已更新"}`)
+          .join(" · ");
+        items.push({
+          id: "s" + event.seq + "-instructions",
+          kind: "card",
+          type: "card",
+          card: {
+            title: (paths.length > 0 ? paths.join("、") : "工作区指令") + " 已更新",
+            description,
+            detail: body.slice(0, 8000),
+          },
+          time: event.time ?? null,
+          seq: event.seq,
+        });
+        continue;
+      }
       const content = Array.isArray(value.content) ? value.content : [];
       const body = content
         .filter((block) => block && block.type === "text" && typeof block.text === "string")
@@ -1164,6 +1192,36 @@ function dshSessionMessages(sessionId, maxBytes = 768 * 1024) {
           time: event.time ?? null,
           seq: event.seq,
         });
+      });
+    } else if (event.type === "system/message" || event.type === "developer/message") {
+      const value = event.data ?? {};
+      const message = value.message && typeof value.message === "object" ? value.message : value;
+      const source =
+        message.source && typeof message.source === "object"
+          ? message.source
+          : value.source && typeof value.source === "object"
+            ? value.source
+            : {};
+      if (source.form !== "notice") continue;
+      const content = Array.isArray(message.content) ? message.content : [];
+      const body = content
+        .filter((block) => block && block.type === "text" && typeof block.text === "string")
+        .map((block) => block.text)
+        .join("\n")
+        .trim();
+      const summary = typeof source.summary === "string" && source.summary !== "" ? source.summary : body.slice(0, 500);
+      if (summary === "") continue;
+      items.push({
+        id: "s" + event.seq + "-notice",
+        kind: "card",
+        type: "card",
+        card: {
+          title: source.kind === "plan-mode" ? "计划模式" : "系统提示",
+          description: summary,
+          detail: body.slice(0, 8000),
+        },
+        time: event.time ?? null,
+        seq: event.seq,
       });
     } else if (event.type === "assistant/message") {
       const message = event.data?.message ?? {};
